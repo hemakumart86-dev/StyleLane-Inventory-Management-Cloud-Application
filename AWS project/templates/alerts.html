@@ -1,0 +1,242 @@
+{% extends "base.html" %}
+{% block title %}SNS Alerts{% endblock %}
+{% block page_heading %}Automated Stock Alerts &amp; Amazon SNS{% endblock %}
+
+{% block content %}
+<div class="toolbar">
+  <div class="toolbar-group">
+    <select id="al-status-filter" class="select">
+      <option value="">All Alert States</option>
+      <option value="open">Open</option>
+      <option value="acknowledged">Acknowledged</option>
+      <option value="resolved">Resolved</option>
+    </select>
+    <select id="al-severity-filter" class="select">
+      <option value="">All Severities</option>
+      <option value="critical">Critical</option>
+      <option value="warning">Warning</option>
+      <option value="info">Info</option>
+    </select>
+    <select id="al-type-filter" class="select">
+      <option value="">All Event Types</option>
+      <option value="out_of_stock">Out of Stock</option>
+      <option value="low_stock">Low Stock</option>
+      <option value="shipment_update">Shipment Update</option>
+      <option value="system_broadcast">Broadcast</option>
+      <option value="role_change">RBAC Audit</option>
+    </select>
+  </div>
+  <div class="toolbar-group">
+    {% if 'alert_broadcast' in user_permissions %}
+      <button id="btn-scan-stock" class="btn btn-secondary">Scan All Stores</button>
+      <button id="btn-open-broadcast" class="btn btn-primary">Send SNS Broadcast</button>
+    {% endif %}
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-header">
+    <div>
+      <div class="card-title">Amazon SNS Delivery &amp; Alert Log</div>
+      <div class="card-subtitle" id="al-subtitle">
+        {% if app_mode == 'aws' %}
+          Delivering live notifications via Amazon SNS topic
+        {% else %}
+          Running in Local Demo Mode — SNS messages are simulated and persisted in instance/demo_data.json
+        {% endif %}
+      </div>
+    </div>
+  </div>
+  <div class="table-wrap">
+    <table class="data-table">
+      <thead>
+        <tr>
+          <th>Event &amp; Message</th>
+          <th>Store / SKU</th>
+          <th>Severity</th>
+          <th>SNS Delivery</th>
+          <th>Status</th>
+          <th style="text-align:right;">Actions</th>
+        </tr>
+      </thead>
+      <tbody id="al-tbody">
+        <tr><td colspan="6"><div class="empty-state">Loading SNS alert history…</div></td></tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<!-- SNS Broadcast Modal -->
+<div id="modal-broadcast" class="modal-backdrop">
+  <div class="modal">
+    <div class="modal-header">
+      <h3>Publish Amazon SNS Broadcast</h3>
+      <button class="btn btn-ghost btn-icon" onclick="StyleLane.closeModal('modal-broadcast')" aria-label="Close">✕</button>
+    </div>
+    <form id="form-broadcast">
+      <div class="modal-body">
+        <div class="form-grid">
+          <div class="form-field full">
+            <label class="form-label" for="bc-subject">Notification Subject *</label>
+            <input id="bc-subject" type="text" class="input" placeholder="e.g. Weekend Flash Sale Restock Check" required />
+          </div>
+          <div class="form-field">
+            <label class="form-label" for="bc-severity">Severity</label>
+            <select id="bc-severity" class="select">
+              <option value="info">Info</option>
+              <option value="warning">Warning</option>
+              <option value="critical">Critical</option>
+            </select>
+          </div>
+          <div class="form-field">
+            <label class="form-label" for="bc-store">Target Store</label>
+            <input id="bc-store" type="text" class="input mono" value="ALL" />
+          </div>
+          <div class="form-field full">
+            <label class="form-label" for="bc-message">Message Body *</label>
+            <textarea id="bc-message" rows="4" class="textarea" placeholder="Enter operational alert message to send to all SNS topic subscribers…" required></textarea>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" onclick="StyleLane.closeModal('modal-broadcast')">Cancel</button>
+        <button type="submit" class="btn btn-primary">Publish to SNS</button>
+      </div>
+    </form>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(() => {
+  const esc = StyleLane.esc;
+  const canAck = StyleLane.hasPerm("alert_acknowledge");
+  const canResolve = StyleLane.hasPerm("alert_broadcast");
+  const canShip = StyleLane.hasPerm("shipment_create");
+
+  async function loadAlerts() {
+    const params = new URLSearchParams();
+    const st = document.getElementById("al-status-filter").value;
+    const sev = document.getElementById("al-severity-filter").value;
+    const tp = document.getElementById("al-type-filter").value;
+    if (st) params.set("status", st);
+    if (sev) params.set("severity", sev);
+    if (tp) params.set("type", tp);
+
+    const data = await StyleLane.api(`/api/alerts?${params.toString()}`);
+    const alerts = data.alerts || [];
+    const tbody = document.getElementById("al-tbody");
+    if (!alerts.length) {
+      tbody.innerHTML = '<tr><td colspan="6"><div class="empty-state"><strong>No alerts match your filters.</strong></div></td></tr>';
+      return;
+    }
+
+    tbody.innerHTML = alerts.map((a) => {
+      const actions = [];
+      if (canShip && ["low_stock", "out_of_stock"].includes(a.alert_type) && a.status !== "resolved") {
+        actions.push(`<a href="/shipments?dest=${encodeURIComponent(a.store_id)}&sku=${encodeURIComponent(a.sku)}" class="btn btn-primary btn-sm">Restock</a>`);
+      }
+      if (canAck && a.status === "open") {
+        actions.push(`<button class="btn btn-secondary btn-sm btn-ack" data-id="${esc(a.alert_id)}">Ack</button>`);
+      }
+      if (canResolve && a.status !== "resolved") {
+        actions.push(`<button class="btn btn-success btn-sm btn-res" data-id="${esc(a.alert_id)}">Resolve</button>`);
+      }
+
+      const statusBadge = a.status === "open"
+        ? '<span class="badge badge-danger">Open</span>'
+        : a.status === "acknowledged"
+          ? `<span class="badge badge-warn">Acked${a.acknowledged_by ? " · " + esc(a.acknowledged_by) : ""}</span>`
+          : '<span class="badge badge-ok">Resolved</span>';
+
+      return `
+        <tr>
+          <td style="max-width:380px;">
+            <div class="cell-primary">${esc(a.message)}</div>
+            <div class="cell-secondary">${esc(a.alert_type.replace(/_/g, " ").toUpperCase())} · ${StyleLane.fmtDateTime(a.created_at)}</div>
+          </td>
+          <td>
+            <div class="mono cell-primary">${esc(a.store_id)}</div>
+            <div class="mono cell-secondary">${esc(a.sku)}</div>
+          </td>
+          <td>${StyleLane.severityBadge(a.severity)}</td>
+          <td>
+            ${StyleLane.snsBadge(a.sns_status)}
+            <div class="cell-secondary mono" title="${esc(a.topic_arn || '')}">${esc(a.sns_message_id || "—")}</div>
+          </td>
+          <td>${statusBadge}</td>
+          <td style="text-align:right;white-space:nowrap;">${actions.join(" ") || '<span style="color:var(--ink-muted);font-size:12px;">—</span>'}</td>
+        </tr>`;
+    }).join("");
+
+    tbody.querySelectorAll(".btn-ack").forEach((b) => {
+      b.addEventListener("click", async () => {
+        try {
+          const res = await StyleLane.api(`/api/alerts/${encodeURIComponent(b.dataset.id)}/acknowledge`, { method: "POST" });
+          StyleLane.toast(res.message, "success");
+          await loadAlerts();
+          StyleLane.refreshAlertBadge();
+        } catch (e) { StyleLane.toast(e.message, "error"); }
+      });
+    });
+
+    tbody.querySelectorAll(".btn-res").forEach((b) => {
+      b.addEventListener("click", async () => {
+        try {
+          const res = await StyleLane.api(`/api/alerts/${encodeURIComponent(b.dataset.id)}/resolve`, { method: "POST" });
+          StyleLane.toast(res.message, "success");
+          await loadAlerts();
+          StyleLane.refreshAlertBadge();
+        } catch (e) { StyleLane.toast(e.message, "error"); }
+      });
+    });
+  }
+
+  const scanBtn = document.getElementById("btn-scan-stock");
+  if (scanBtn) {
+    scanBtn.addEventListener("click", async () => {
+      scanBtn.disabled = true;
+      scanBtn.textContent = "Scanning…";
+      try {
+        const res = await StyleLane.api("/api/alerts/scan", { method: "POST" });
+        StyleLane.toast(res.message, "warning", 5000);
+        await loadAlerts();
+        StyleLane.refreshAlertBadge();
+      } catch (e) { StyleLane.toast(e.message, "error"); }
+      scanBtn.disabled = false;
+      scanBtn.textContent = "Scan All Stores";
+    });
+  }
+
+  const bcBtn = document.getElementById("btn-open-broadcast");
+  if (bcBtn) bcBtn.addEventListener("click", () => StyleLane.openModal("modal-broadcast"));
+
+  document.getElementById("form-broadcast").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try {
+      const res = await StyleLane.api("/api/alerts/broadcast", {
+        method: "POST",
+        body: {
+          subject: document.getElementById("bc-subject").value.trim(),
+          severity: document.getElementById("bc-severity").value,
+          store_id: document.getElementById("bc-store").value.trim().toUpperCase() || "ALL",
+          message: document.getElementById("bc-message").value.trim(),
+        },
+      });
+      StyleLane.closeModal("modal-broadcast");
+      document.getElementById("form-broadcast").reset();
+      StyleLane.toast(res.message, "success");
+      await loadAlerts();
+      StyleLane.refreshAlertBadge();
+    } catch (err) { StyleLane.toast(err.message, "error"); }
+  });
+
+  ["al-status-filter", "al-severity-filter", "al-type-filter"].forEach((id) => {
+    document.getElementById(id).addEventListener("change", loadAlerts);
+  });
+
+  loadAlerts();
+})();
+</script>
+{% endblock %}

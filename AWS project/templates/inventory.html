@@ -1,0 +1,419 @@
+{% extends "base.html" %}
+{% block title %}Inventory{% endblock %}
+{% block page_heading %}Multi-Store Inventory &amp; Catalog{% endblock %}
+
+{% block content %}
+<div class="toolbar">
+  <div class="toolbar-group">
+    <input id="inv-search" type="search" class="input search-input" placeholder="Search SKU, product, brand, color…" />
+    <select id="inv-store-filter" class="select">
+      <option value="">All Stores &amp; Hub</option>
+    </select>
+    <select id="inv-category-filter" class="select">
+      <option value="">All Categories</option>
+      {% for cat in categories %}
+        <option value="{{ cat }}">{{ cat }}</option>
+      {% endfor %}
+    </select>
+    <select id="inv-status-filter" class="select">
+      <option value="">All Stock States</option>
+      <option value="out_of_stock">Out of Stock</option>
+      <option value="low_stock">Low Stock</option>
+      <option value="in_stock">In Stock</option>
+    </select>
+  </div>
+  <div class="toolbar-group">
+    <a id="btn-export-csv" href="/api/inventory/export" class="btn btn-secondary">Export CSV</a>
+    {% if 'inventory_crud' in user_permissions %}
+      <button id="btn-add-sku" class="btn btn-primary">+ Add SKU</button>
+    {% endif %}
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-header">
+    <div>
+      <div class="card-title">Store-Level SKU Directory</div>
+      <div class="card-subtitle" id="inv-count-label">Loading inventory…</div>
+    </div>
+  </div>
+  <div class="table-wrap">
+    <table class="data-table">
+      <thead>
+        <tr>
+          <th>Product / SKU</th>
+          <th>Store</th>
+          <th>Category</th>
+          <th>Qty / Threshold</th>
+          <th>Unit Price</th>
+          <th>Status</th>
+          <th style="text-align:right;">Actions</th>
+        </tr>
+      </thead>
+      <tbody id="inv-tbody">
+        <tr><td colspan="7"><div class="empty-state">Loading multi-store inventory…</div></td></tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<!-- Add / Edit SKU Modal -->
+<div id="modal-sku" class="modal-backdrop">
+  <div class="modal modal-lg">
+    <div class="modal-header">
+      <h3 id="modal-sku-title">Add Inventory SKU</h3>
+      <button class="btn btn-ghost btn-icon" onclick="StyleLane.closeModal('modal-sku')" aria-label="Close">✕</button>
+    </div>
+    <form id="form-sku">
+      <div class="modal-body">
+        <div class="form-grid">
+          <div class="form-field">
+            <label class="form-label" for="sku-store">Store Location *</label>
+            <select id="sku-store" class="select" required></select>
+          </div>
+          <div class="form-field">
+            <label class="form-label" for="sku-code">SKU Code *</label>
+            <input id="sku-code" type="text" class="input mono" placeholder="e.g. SL-OUT-115" required />
+            <span class="form-help">Uppercase letters, digits, hyphens, underscores</span>
+          </div>
+          <div class="form-field full">
+            <label class="form-label" for="sku-name">Product Name *</label>
+            <input id="sku-name" type="text" class="input" placeholder="e.g. Tailored Linen Blazer" required />
+          </div>
+          <div class="form-field">
+            <label class="form-label" for="sku-category">Category *</label>
+            <select id="sku-category" class="select" required>
+              {% for cat in categories %}
+                <option value="{{ cat }}">{{ cat }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="form-field">
+            <label class="form-label" for="sku-brand">Brand</label>
+            <input id="sku-brand" type="text" class="input" value="StyleLane Atelier" />
+          </div>
+          <div class="form-field">
+            <label class="form-label" for="sku-size">Size</label>
+            <input id="sku-size" type="text" class="input" value="M" />
+          </div>
+          <div class="form-field">
+            <label class="form-label" for="sku-color">Color</label>
+            <input id="sku-color" type="text" class="input" placeholder="e.g. Warm Sand" />
+          </div>
+          <div class="form-field">
+            <label class="form-label" for="sku-price">Retail Price ($) *</label>
+            <input id="sku-price" type="number" step="0.01" min="0" class="input" value="149.00" required />
+          </div>
+          <div class="form-field">
+            <label class="form-label" for="sku-cost">Unit Cost ($) *</label>
+            <input id="sku-cost" type="number" step="0.01" min="0" class="input" value="58.00" required />
+          </div>
+          <div class="form-field">
+            <label class="form-label" for="sku-qty">Quantity on Hand *</label>
+            <input id="sku-qty" type="number" min="0" class="input" value="25" required />
+          </div>
+          <div class="form-field">
+            <label class="form-label" for="sku-thresh">Reorder Threshold *</label>
+            <input id="sku-thresh" type="number" min="0" class="input" value="10" required />
+          </div>
+          <div class="form-field">
+            <label class="form-label" for="sku-cap">Max Shelf Capacity *</label>
+            <input id="sku-cap" type="number" min="1" class="input" value="60" required />
+          </div>
+          <div class="form-field">
+            <label class="form-label" for="sku-supplier">Supplier</label>
+            <input id="sku-supplier" type="text" class="input" value="NorthStar Mills" />
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" onclick="StyleLane.closeModal('modal-sku')">Cancel</button>
+        <button id="sku-submit-btn" type="submit" class="btn btn-primary">Save SKU</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- Quick Stock Adjustment Modal -->
+<div id="modal-adjust" class="modal-backdrop">
+  <div class="modal">
+    <div class="modal-header">
+      <h3>Adjust Stock Level</h3>
+      <button class="btn btn-ghost btn-icon" onclick="StyleLane.closeModal('modal-adjust')" aria-label="Close">✕</button>
+    </div>
+    <form id="form-adjust">
+      <div class="modal-body">
+        <div style="background:#FAF8F4;border:1px solid var(--border-light);border-radius:var(--radius-sm);padding:12px 14px;margin-bottom:16px;">
+          <div id="adj-product-label" class="cell-primary"></div>
+          <div id="adj-meta-label" class="cell-secondary mono"></div>
+        </div>
+        <input type="hidden" id="adj-store" />
+        <input type="hidden" id="adj-sku" />
+        <div class="form-grid">
+          <div class="form-field">
+            <label class="form-label" for="adj-reason">Adjustment Reason</label>
+            <select id="adj-reason" class="select">
+              <option value="sale">POS Sale (−)</option>
+              <option value="damage">Damaged / Shrinkage (−)</option>
+              <option value="restock">Restock Delivery (+)</option>
+              <option value="return">Customer Return (+)</option>
+              <option value="cycle_count">Cycle Count (+/−)</option>
+            </select>
+          </div>
+          <div class="form-field">
+            <label class="form-label" for="adj-delta">Quantity Delta</label>
+            <input id="adj-delta" type="number" class="input" value="1" required />
+            <span class="form-help">Crossing threshold auto-fires an SNS alert</span>
+          </div>
+          <div class="form-field full">
+            <label class="form-label" for="adj-note">Operational Note (optional)</label>
+            <input id="adj-note" type="text" class="input" placeholder="e.g. Weekend promotion checkout" />
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" onclick="StyleLane.closeModal('modal-adjust')">Cancel</button>
+        <button type="submit" class="btn btn-primary">Apply Adjustment</button>
+      </div>
+    </form>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(() => {
+  const esc = StyleLane.esc;
+  const user = StyleLane.user();
+  const canCrud = StyleLane.hasPerm("inventory_crud");
+  const canAdjust = StyleLane.hasPerm("inventory_adjust");
+  const canSale = StyleLane.hasPerm("inventory_sale");
+  let allStores = [];
+  let editingKey = null;
+
+  function canWriteStore(storeId) {
+    if (!user) return false;
+    if (user.role === "admin") return true;
+    return !user.assigned_store_id || user.assigned_store_id === "ALL" || user.assigned_store_id === storeId;
+  }
+
+  async function loadStores() {
+    const data = await StyleLane.api("/api/stores");
+    allStores = data.stores || [];
+    const filterSel = document.getElementById("inv-store-filter");
+    const modalSel = document.getElementById("sku-store");
+    filterSel.innerHTML = '<option value="">All Stores &amp; Hub</option>' +
+      allStores.map((s) => `<option value="${esc(s.store_id)}">${esc(s.name)} (${esc(s.store_id)})</option>`).join("");
+    modalSel.innerHTML = allStores
+      .filter((s) => canWriteStore(s.store_id))
+      .map((s) => `<option value="${esc(s.store_id)}">${esc(s.name)} (${esc(s.store_id)})</option>`).join("");
+  }
+
+  async function loadInventory() {
+    const params = new URLSearchParams();
+    const q = document.getElementById("inv-search").value.trim();
+    const storeId = document.getElementById("inv-store-filter").value;
+    const cat = document.getElementById("inv-category-filter").value;
+    const status = document.getElementById("inv-status-filter").value;
+    if (q) params.set("q", q);
+    if (storeId) params.set("store_id", storeId);
+    if (cat) params.set("category", cat);
+    if (status) params.set("status", status);
+
+    document.getElementById("btn-export-csv").href = "/api/inventory/export" + (storeId ? `?store_id=${encodeURIComponent(storeId)}` : "");
+
+    const data = await StyleLane.api(`/api/inventory?${params.toString()}`);
+    const items = data.items || [];
+    document.getElementById("inv-count-label").textContent = `${items.length} store-SKU record(s) displayed`;
+    const tbody = document.getElementById("inv-tbody");
+
+    if (!items.length) {
+      tbody.innerHTML = '<tr><td colspan="7"><div class="empty-state"><strong>No matching SKUs found.</strong>Try adjusting your filters or adding a new SKU.</div></td></tr>';
+      return;
+    }
+
+    tbody.innerHTML = items.map((it) => {
+      const writable = canWriteStore(it.store_id);
+      const showAdjust = writable && (canAdjust || canSale);
+      const showEdit = writable && canAdjust;
+      const showDel = writable && canCrud;
+      return `
+        <tr>
+          <td>
+            <div class="cell-primary">${esc(it.product_name)}</div>
+            <div class="cell-secondary"><span class="mono">${esc(it.sku)}</span> · ${esc(it.brand)} · ${esc(it.size)} · ${esc(it.color)}</div>
+          </td>
+          <td>
+            <div class="cell-primary">${esc(it.store_id)}</div>
+            <div class="cell-secondary">${esc(it.store_name)}</div>
+          </td>
+          <td><span class="badge badge-neutral">${esc(it.category)}</span></td>
+          <td>
+            <strong>${it.quantity}</strong> <span style="color:var(--ink-muted);">/ ${it.reorder_threshold} min</span>
+          </td>
+          <td>${StyleLane.fmtCurrency(it.unit_price)}</td>
+          <td>${StyleLane.stockBadge(it.stock_status)}</td>
+          <td style="text-align:right;white-space:nowrap;">
+            ${showAdjust ? `<button class="btn btn-secondary btn-sm btn-adjust" data-store="${esc(it.store_id)}" data-sku="${esc(it.sku)}" data-name="${esc(it.product_name)}" data-qty="${it.quantity}" data-thresh="${it.reorder_threshold}">Adjust</button>` : ""}
+            ${showEdit ? `<button class="btn btn-ghost btn-sm btn-edit" data-store="${esc(it.store_id)}" data-sku="${esc(it.sku)}">Edit</button>` : ""}
+            ${showDel ? `<button class="btn btn-danger btn-sm btn-del" data-store="${esc(it.store_id)}" data-sku="${esc(it.sku)}">Delete</button>` : ""}
+          </td>
+        </tr>`;
+    }).join("");
+
+    tbody.querySelectorAll(".btn-adjust").forEach((b) => {
+      b.addEventListener("click", () => {
+        document.getElementById("adj-store").value = b.dataset.store;
+        document.getElementById("adj-sku").value = b.dataset.sku;
+        document.getElementById("adj-product-label").textContent = b.dataset.name;
+        document.getElementById("adj-meta-label").textContent = `${b.dataset.store} · ${b.dataset.sku} · On hand: ${b.dataset.qty} (min ${b.dataset.thresh})`;
+        document.getElementById("adj-delta").value = "1";
+        document.getElementById("adj-note").value = "";
+
+        const reasonSel = document.getElementById("adj-reason");
+        Array.from(reasonSel.options).forEach((opt) => {
+          if (["restock", "return", "cycle_count"].includes(opt.value)) {
+            opt.disabled = !canAdjust;
+          }
+        });
+        reasonSel.value = "sale";
+        StyleLane.openModal("modal-adjust");
+      });
+    });
+
+    tbody.querySelectorAll(".btn-edit").forEach((b) => {
+      b.addEventListener("click", async () => {
+        try {
+          const res = await StyleLane.api(`/api/inventory/${encodeURIComponent(b.dataset.store)}/${encodeURIComponent(b.dataset.sku)}`);
+          const it = res.item;
+          editingKey = { store_id: it.store_id, sku: it.sku };
+          document.getElementById("modal-sku-title").textContent = `Edit ${it.sku} @ ${it.store_id}`;
+          document.getElementById("sku-store").innerHTML = `<option value="${esc(it.store_id)}">${esc(it.store_id)}</option>`;
+          document.getElementById("sku-store").disabled = true;
+          document.getElementById("sku-code").value = it.sku;
+          document.getElementById("sku-code").disabled = true;
+          document.getElementById("sku-name").value = it.product_name;
+          document.getElementById("sku-name").disabled = !canCrud;
+          document.getElementById("sku-category").value = it.category;
+          document.getElementById("sku-category").disabled = !canCrud;
+          document.getElementById("sku-brand").value = it.brand;
+          document.getElementById("sku-size").value = it.size;
+          document.getElementById("sku-color").value = it.color;
+          document.getElementById("sku-price").value = it.unit_price;
+          document.getElementById("sku-cost").value = it.cost_price;
+          document.getElementById("sku-qty").value = it.quantity;
+          document.getElementById("sku-thresh").value = it.reorder_threshold;
+          document.getElementById("sku-cap").value = it.max_capacity;
+          document.getElementById("sku-supplier").value = it.supplier;
+          StyleLane.openModal("modal-sku");
+        } catch (e) { StyleLane.toast(e.message, "error"); }
+      });
+    });
+
+    tbody.querySelectorAll(".btn-del").forEach((b) => {
+      b.addEventListener("click", async () => {
+        if (!confirm(`Remove ${b.dataset.sku} from ${b.dataset.store}?`)) return;
+        try {
+          const res = await StyleLane.api(`/api/inventory/${encodeURIComponent(b.dataset.store)}/${encodeURIComponent(b.dataset.sku)}`, { method: "DELETE" });
+          StyleLane.toast(res.message, "success");
+          await loadInventory();
+          StyleLane.refreshAlertBadge();
+        } catch (e) { StyleLane.toast(e.message, "error"); }
+      });
+    });
+  }
+
+  const addBtn = document.getElementById("btn-add-sku");
+  if (addBtn) {
+    addBtn.addEventListener("click", () => {
+      editingKey = null;
+      document.getElementById("form-sku").reset();
+      document.getElementById("modal-sku-title").textContent = "Add Inventory SKU";
+      document.getElementById("sku-store").disabled = false;
+      document.getElementById("sku-store").innerHTML = allStores
+        .filter((s) => canWriteStore(s.store_id))
+        .map((s) => `<option value="${esc(s.store_id)}">${esc(s.name)} (${esc(s.store_id)})</option>`).join("");
+      document.getElementById("sku-code").disabled = false;
+      document.getElementById("sku-name").disabled = false;
+      document.getElementById("sku-category").disabled = false;
+      StyleLane.openModal("modal-sku");
+    });
+  }
+
+  document.getElementById("form-sku").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const payload = {
+      store_id: document.getElementById("sku-store").value,
+      sku: document.getElementById("sku-code").value.trim().toUpperCase(),
+      product_name: document.getElementById("sku-name").value.trim(),
+      category: document.getElementById("sku-category").value,
+      brand: document.getElementById("sku-brand").value.trim(),
+      size: document.getElementById("sku-size").value.trim(),
+      color: document.getElementById("sku-color").value.trim(),
+      unit_price: Number(document.getElementById("sku-price").value),
+      cost_price: Number(document.getElementById("sku-cost").value),
+      quantity: Number(document.getElementById("sku-qty").value),
+      reorder_threshold: Number(document.getElementById("sku-thresh").value),
+      max_capacity: Number(document.getElementById("sku-cap").value),
+      supplier: document.getElementById("sku-supplier").value.trim(),
+    };
+    try {
+      let res;
+      if (editingKey) {
+        res = await StyleLane.api(`/api/inventory/${encodeURIComponent(editingKey.store_id)}/${encodeURIComponent(editingKey.sku)}`, {
+          method: "PUT",
+          body: payload,
+        });
+      } else {
+        res = await StyleLane.api("/api/inventory", { method: "POST", body: payload });
+      }
+      StyleLane.closeModal("modal-sku");
+      StyleLane.toast(res.message + (res.alert_triggered ? " SNS alert triggered!" : ""), res.alert_triggered ? "warning" : "success");
+      await loadInventory();
+      StyleLane.refreshAlertBadge();
+    } catch (err) {
+      StyleLane.toast(err.message, "error");
+    }
+  });
+
+  document.getElementById("form-adjust").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const sid = document.getElementById("adj-store").value;
+    const sku = document.getElementById("adj-sku").value;
+    try {
+      const res = await StyleLane.api(`/api/inventory/${encodeURIComponent(sid)}/${encodeURIComponent(sku)}/adjust`, {
+        method: "POST",
+        body: {
+          reason: document.getElementById("adj-reason").value,
+          delta: Number(document.getElementById("adj-delta").value),
+          note: document.getElementById("adj-note").value.trim(),
+        },
+      });
+      StyleLane.closeModal("modal-adjust");
+      StyleLane.toast(res.message, res.alert_triggered ? "warning" : "success", 5000);
+      await loadInventory();
+      StyleLane.refreshAlertBadge();
+    } catch (err) {
+      StyleLane.toast(err.message, "error");
+    }
+  });
+
+  let searchTimer = null;
+  document.getElementById("inv-search").addEventListener("input", () => {
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(loadInventory, 200);
+  });
+  ["inv-store-filter", "inv-category-filter", "inv-status-filter"].forEach((id) => {
+    document.getElementById(id).addEventListener("change", loadInventory);
+  });
+
+  (async () => {
+    await loadStores();
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("status")) document.getElementById("inv-status-filter").value = params.get("status");
+    if (params.get("store_id")) document.getElementById("inv-store-filter").value = params.get("store_id");
+    await loadInventory();
+  })();
+})();
+</script>
+{% endblock %}

@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Sign In — StyleLane Inventory Cloud</title>
+  <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='images/logo.svg') }}" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}" />
+</head>
+<body>
+  <div class="login-shell">
+    <section class="login-hero">
+      <img src="{{ url_for('static', filename='images/stylelane-hero.jpg') }}" alt="StyleLane retail boutique interior" />
+      <div class="login-hero-content">
+        <div class="login-hero-brand">
+          <img src="{{ url_for('static', filename='images/logo.svg') }}" alt="StyleLane logo" style="position:static;width:40px;height:40px;opacity:1;" />
+          <span style="font-family:var(--font-display);font-weight:700;font-size:20px;letter-spacing:-0.02em;">StyleLane</span>
+        </div>
+        <h1>Multi-store retail inventory, orchestrated on AWS.</h1>
+        <p>Keep every flagship shelf stocked with real-time DynamoDB inventory visibility, automated Amazon SNS restock alerts, end-to-end shipment tracking, and centralized IAM-aligned role administration.</p>
+        <div class="login-features">
+          <span class="login-feature-pill">Amazon DynamoDB</span>
+          <span class="login-feature-pill">Amazon SNS Alerts</span>
+          <span class="login-feature-pill">AWS IAM Roles</span>
+          <span class="login-feature-pill">Amazon EC2 Ready</span>
+        </div>
+      </div>
+    </section>
+
+    <section class="login-panel">
+      <div class="login-card">
+        <div style="margin-bottom:18px;">
+          <span class="mode-chip {{ app_mode }}">
+            <span class="status-dot {% if app_mode == 'demo' %}demo{% endif %}"></span>
+            {% if app_mode == 'aws' %}AWS Cloud · {{ aws_region }}{% else %}Local Demo Mode (No AWS Keys Needed){% endif %}
+          </span>
+        </div>
+
+        <h2>Sign in to StyleLane</h2>
+        <p class="subtitle">Access your store inventory, shipments, SNS notifications, and role controls.</p>
+
+        {% if error_message %}
+          <div class="alert-banner error">{{ error_message }}</div>
+        {% endif %}
+        <div id="login-error" class="alert-banner error" style="display:none;"></div>
+
+        <form id="login-form" novalidate>
+          <div class="form-field" style="margin-bottom:14px;">
+            <label class="form-label" for="username">Username</label>
+            <input id="username" name="username" type="text" class="input" placeholder="e.g. admin" autocomplete="username" required />
+          </div>
+          <div class="form-field" style="margin-bottom:18px;">
+            <label class="form-label" for="password">Password</label>
+            <input id="password" name="password" type="password" class="input" placeholder="Enter your password" autocomplete="current-password" required />
+          </div>
+          <button id="login-submit" type="submit" class="btn btn-dark" style="width:100%;padding:11px;">Sign In</button>
+        </form>
+
+        <div style="text-align:center;margin-top:14px;">
+          <a href="{{ url_for('index') }}" style="font-size:12.5px;color:var(--ink-muted);text-decoration:underline;">Return to Executive Overview</a>
+        </div>
+
+        {% if show_demo_hints and demo_accounts %}
+          <div class="demo-accounts-box">
+            <h4>Local Demo Quick-Fill Accounts</h4>
+            <p style="margin:0 0 10px;font-size:11.5px;color:var(--ink-muted);">Click any role below to populate credentials and test RBAC permissions:</p>
+            <div class="demo-account-grid">
+              {% for acc in demo_accounts %}
+                <button type="button" class="demo-account-btn" data-user="{{ acc.username }}" data-pass="{{ acc.password }}">
+                  <div class="demo-account-role">{{ acc.role }}</div>
+                  <div class="demo-account-user">{{ acc.username }}</div>
+                  <div style="font-size:10.5px;color:var(--ink-secondary);margin-top:2px;">{{ acc.store }}</div>
+                </button>
+              {% endfor %}
+            </div>
+          </div>
+        {% endif %}
+      </div>
+    </section>
+  </div>
+
+  <div id="toast-container" class="toast-container"></div>
+  <script src="{{ url_for('static', filename='js/script.js') }}"></script>
+  <script>
+    const form = document.getElementById("login-form");
+    const errBox = document.getElementById("login-error");
+    const submitBtn = document.getElementById("login-submit");
+
+    document.querySelectorAll(".demo-account-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.getElementById("username").value = btn.dataset.user;
+        document.getElementById("password").value = btn.dataset.pass;
+        errBox.style.display = "none";
+      });
+    });
+
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      errBox.style.display = "none";
+      const username = document.getElementById("username").value.trim();
+      const password = document.getElementById("password").value;
+      if (!username || !password) {
+        errBox.textContent = "Please enter both username and password.";
+        errBox.style.display = "block";
+        return;
+      }
+      submitBtn.disabled = true;
+      submitBtn.textContent = "Signing in…";
+      try {
+        await StyleLane.api("/api/auth/login", {
+          method: "POST",
+          body: { username, password },
+        });
+        const params = new URLSearchParams(window.location.search);
+        const nextUrl = params.get("next") || "/";
+        window.location.href = nextUrl.startsWith("/") && !nextUrl.startsWith("//") ? nextUrl : "/";
+      } catch (err) {
+        errBox.textContent = err.message;
+        errBox.style.display = "block";
+        submitBtn.disabled = false;
+        submitBtn.textContent = "Sign In";
+      }
+    });
+  </script>
+</body>
+</html>

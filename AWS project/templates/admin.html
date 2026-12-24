@@ -1,0 +1,368 @@
+{% extends "base.html" %}
+{% block title %}Role Admin{% endblock %}
+{% block page_heading %}Role Administration &amp; AWS Security{% endblock %}
+
+{% block content %}
+{% if access_denied %}
+<div class="card" style="max-width:680px;margin:20px auto;">
+  <div class="card-body" style="text-align:center;padding:44px 28px;">
+    <div style="width:52px;height:52px;border-radius:50%;background:var(--danger-bg);color:var(--danger);display:inline-flex;align-items:center;justify-content:center;margin-bottom:14px;">
+      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><line x1="9" y1="9" x2="15" y2="15"/><line x1="15" y1="9" x2="9" y2="15"/></svg>
+    </div>
+    <h2>Administrator Access Required (403)</h2>
+    <p style="color:var(--ink-secondary);max-width:460px;margin:8px auto 20px;">
+      Your current role (<strong>{{ current_user.role_label }}</strong>) enforces least-privilege access and cannot manage user roles, IAM settings, or system audit logs.
+    </p>
+    <a href="{{ url_for('index') }}" class="btn btn-dark">Return to Overview</a>
+  </div>
+</div>
+{% else %}
+<div data-tabs-scope>
+  <div class="tabs">
+    <button class="tab-btn active" data-tab="tab-users">Users &amp; Roles</button>
+    <button class="tab-btn" data-tab="tab-matrix">RBAC Permission Matrix</button>
+    <button class="tab-btn" data-tab="tab-audit">Audit Logs</button>
+    <button class="tab-btn" data-tab="tab-aws">AWS Diagnostics</button>
+  </div>
+
+  <!-- Users Tab -->
+  <div id="tab-users" class="tab-panel active">
+    <div class="toolbar">
+      <div class="toolbar-group">
+        <span style="color:var(--ink-secondary);font-size:13.5px;">Role changes and deactivations automatically emit SNS security audit notifications.</span>
+      </div>
+      <div class="toolbar-group">
+        <button id="btn-add-user" class="btn btn-primary">+ Provision User</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>User</th>
+              <th>Role</th>
+              <th>Store Scope</th>
+              <th>Status</th>
+              <th>Last Login</th>
+              <th style="text-align:right;">Actions</th>
+            </tr>
+          </thead>
+          <tbody id="users-tbody">
+            <tr><td colspan="6"><div class="empty-state">Loading users…</div></td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <!-- RBAC Matrix Tab -->
+  <div id="tab-matrix" class="tab-panel">
+    <div class="card">
+      <div class="card-header">
+        <div>
+          <div class="card-title">Centralized Role-Based Access Control (RBAC)</div>
+          <div class="card-subtitle">Server-enforced least-privilege capability mapping across StyleLane APIs</div>
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Capability</th>
+              <th style="text-align:center;">Admin</th>
+              <th style="text-align:center;">Store Manager</th>
+              <th style="text-align:center;">Warehouse Lead</th>
+              <th style="text-align:center;">Sales Associate</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for row in role_matrix %}
+            <tr>
+              <td class="cell-primary">{{ row.capability }}</td>
+              <td style="text-align:center;">{% if row.admin %}<span class="check-yes">✓</span>{% else %}<span class="check-no">—</span>{% endif %}</td>
+              <td style="text-align:center;">{% if row.store_manager %}<span class="check-yes">✓</span>{% else %}<span class="check-no">—</span>{% endif %}</td>
+              <td style="text-align:center;">{% if row.warehouse_lead %}<span class="check-yes">✓</span>{% else %}<span class="check-no">—</span>{% endif %}</td>
+              <td style="text-align:center;">{% if row.associate %}<span class="check-yes">✓</span>{% else %}<span class="check-no">—</span>{% endif %}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <!-- Audit Log Tab -->
+  <div id="tab-audit" class="tab-panel">
+    <div class="card">
+      <div class="card-header">
+        <div>
+          <div class="card-title">Security &amp; Operations Audit Trail</div>
+          <div class="card-subtitle">Immutable record of inventory updates, shipments, SNS events, and role modifications</div>
+        </div>
+        <button id="btn-refresh-audit" class="btn btn-secondary btn-sm">Refresh</button>
+      </div>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Timestamp</th>
+              <th>Actor</th>
+              <th>Action</th>
+              <th>Resource</th>
+              <th>Details</th>
+            </tr>
+          </thead>
+          <tbody id="audit-tbody">
+            <tr><td colspan="5"><div class="empty-state">Loading audit logs…</div></td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <!-- AWS Diagnostics Tab -->
+  <div id="tab-aws" class="tab-panel">
+    <div class="card">
+      <div class="card-header">
+        <div>
+          <div class="card-title">AWS Cloud Architecture &amp; Runtime Status</div>
+          <div class="card-subtitle">Zero hardcoded credentials — uses Boto3's default credential chain and EC2 IAM Instance Profiles</div>
+        </div>
+        <span class="mode-chip {{ diagnostics.mode }}">{{ diagnostics.mode|upper }} MODE</span>
+      </div>
+      <div class="card-body">
+        <div class="diag-grid">
+          <div class="diag-item">
+            <div class="diag-label">Active Backend Mode</div>
+            <div class="diag-val">{{ diagnostics.mode|upper }} (requested: {{ diagnostics.requested_mode }})</div>
+          </div>
+          <div class="diag-item">
+            <div class="diag-label">Credential Provider</div>
+            <div class="diag-val">{{ diagnostics.auth_provider }}</div>
+          </div>
+          <div class="diag-item">
+            <div class="diag-label">AWS Region</div>
+            <div class="diag-val mono">{{ diagnostics.aws_region }}</div>
+          </div>
+          <div class="diag-item">
+            <div class="diag-label">SNS Topic ARN</div>
+            <div class="diag-val mono">{{ diagnostics.sns_topic_arn }}</div>
+          </div>
+          <div class="diag-item" style="grid-column:1 / -1;">
+            <div class="diag-label">Status Reason</div>
+            <div class="diag-val">{{ diagnostics.mode_reason }}</div>
+          </div>
+        </div>
+
+        <h4 style="margin:22px 0 10px;font-size:13.5px;">Configured DynamoDB Tables</h4>
+        <div class="diag-grid">
+          {% for key, tbl in diagnostics.tables.items() %}
+          <div class="diag-item">
+            <div class="diag-label">{{ key }}</div>
+            <div class="diag-val mono">{{ tbl }}</div>
+            <div class="cell-secondary">{{ diagnostics.aws_table_status.get(key, 'Local JSON mirror active') }}</div>
+          </div>
+          {% endfor %}
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Provision / Edit User Modal -->
+<div id="modal-user" class="modal-backdrop">
+  <div class="modal">
+    <div class="modal-header">
+      <h3 id="modal-user-title">Provision User Account</h3>
+      <button class="btn btn-ghost btn-icon" onclick="StyleLane.closeModal('modal-user')" aria-label="Close">✕</button>
+    </div>
+    <form id="form-user">
+      <div class="modal-body">
+        <div class="form-grid">
+          <div class="form-field">
+            <label class="form-label" for="u-username">Username *</label>
+            <input id="u-username" type="text" class="input mono" placeholder="e.g. manager.lax" required />
+          </div>
+          <div class="form-field">
+            <label class="form-label" for="u-fullname">Full Name *</label>
+            <input id="u-fullname" type="text" class="input" placeholder="e.g. Sora Takahashi" required />
+          </div>
+          <div class="form-field full">
+            <label class="form-label" for="u-email">Work Email *</label>
+            <input id="u-email" type="email" class="input" placeholder="sora@stylelane.example" required />
+          </div>
+          <div class="form-field">
+            <label class="form-label" for="u-role">Role *</label>
+            <select id="u-role" class="select">
+              <option value="associate">Sales Associate</option>
+              <option value="store_manager">Store Manager</option>
+              <option value="warehouse_lead">Warehouse Lead</option>
+              <option value="admin">Administrator</option>
+            </select>
+          </div>
+          <div class="form-field">
+            <label class="form-label" for="u-store">Assigned Store Scope</label>
+            <select id="u-store" class="select">
+              <option value="ALL">ALL (All Locations)</option>
+            </select>
+          </div>
+          <div class="form-field">
+            <label class="form-label" for="u-status">Status</label>
+            <select id="u-status" class="select">
+              <option value="active">Active</option>
+              <option value="inactive">Inactive</option>
+            </select>
+          </div>
+          <div class="form-field">
+            <label class="form-label" for="u-password" id="u-pw-label">Password * (min 8 chars)</label>
+            <input id="u-password" type="password" class="input" minlength="8" placeholder="Minimum 8 characters" />
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" onclick="StyleLane.closeModal('modal-user')">Cancel</button>
+        <button type="submit" class="btn btn-primary">Save User</button>
+      </div>
+    </form>
+  </div>
+</div>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+{% if not access_denied %}
+<script>
+(() => {
+  const esc = StyleLane.esc;
+  const me = StyleLane.user();
+  let editingUserId = null;
+
+  async function loadStoresDropdown() {
+    const data = await StyleLane.api("/api/stores");
+    const sel = document.getElementById("u-store");
+    sel.innerHTML = '<option value="ALL">ALL (All Locations)</option>' +
+      (data.stores || []).map((s) => `<option value="${esc(s.store_id)}">${esc(s.name)} (${esc(s.store_id)})</option>`).join("");
+  }
+
+  async function loadUsers() {
+    const data = await StyleLane.api("/api/admin/users");
+    const tbody = document.getElementById("users-tbody");
+    tbody.innerHTML = (data.users || []).map((u) => {
+      const isSelf = me && u.user_id === me.user_id;
+      return `
+        <tr>
+          <td>
+            <div class="cell-primary">${esc(u.full_name)} ${isSelf ? '<span class="badge badge-accent">You</span>' : ""}</div>
+            <div class="cell-secondary"><span class="mono">${esc(u.username)}</span> · ${esc(u.email)}</div>
+          </td>
+          <td>${StyleLane.roleBadge(u.role)}</td>
+          <td class="mono">${esc(u.assigned_store_id || "ALL")}</td>
+          <td><span class="badge ${u.status === 'active' ? 'badge-ok' : 'badge-danger'}">${esc(u.status.toUpperCase())}</span></td>
+          <td>${StyleLane.fmtDateTime(u.last_login)}</td>
+          <td style="text-align:right;white-space:nowrap;">
+            <button class="btn btn-secondary btn-sm btn-edit-u" data-u='${esc(JSON.stringify(u))}'>Edit Role</button>
+            ${!isSelf ? `<button class="btn btn-danger btn-sm btn-del-u" data-id="${esc(u.user_id)}" data-name="${esc(u.username)}">Delete</button>` : ""}
+          </td>
+        </tr>`;
+    }).join("");
+
+    tbody.querySelectorAll(".btn-edit-u").forEach((b) => {
+      b.addEventListener("click", () => {
+        const u = JSON.parse(b.dataset.u);
+        editingUserId = u.user_id;
+        document.getElementById("modal-user-title").textContent = `Edit ${u.username}`;
+        document.getElementById("u-username").value = u.username;
+        document.getElementById("u-username").disabled = true;
+        document.getElementById("u-fullname").value = u.full_name;
+        document.getElementById("u-email").value = u.email;
+        document.getElementById("u-role").value = u.role;
+        document.getElementById("u-store").value = u.assigned_store_id || "ALL";
+        document.getElementById("u-status").value = u.status;
+        document.getElementById("u-password").value = "";
+        document.getElementById("u-password").required = false;
+        document.getElementById("u-pw-label").textContent = "Reset Password (optional)";
+        StyleLane.openModal("modal-user");
+      });
+    });
+
+    tbody.querySelectorAll(".btn-del-u").forEach((b) => {
+      b.addEventListener("click", async () => {
+        if (!confirm(`Delete user "${b.dataset.name}"?`)) return;
+        try {
+          const res = await StyleLane.api(`/api/admin/users/${encodeURIComponent(b.dataset.id)}`, { method: "DELETE" });
+          StyleLane.toast(res.message, "success");
+          await loadUsers();
+          await loadAudit();
+        } catch (e) { StyleLane.toast(e.message, "error"); }
+      });
+    });
+  }
+
+  async function loadAudit() {
+    const data = await StyleLane.api("/api/admin/audit-logs?limit=100");
+    const tbody = document.getElementById("audit-tbody");
+    const logs = data.logs || [];
+    if (!logs.length) {
+      tbody.innerHTML = '<tr><td colspan="5"><div class="empty-state"><strong>No audit entries yet.</strong></div></td></tr>';
+      return;
+    }
+    tbody.innerHTML = logs.map((l) => `
+      <tr>
+        <td style="white-space:nowrap;">${StyleLane.fmtDateTime(l.created_at)}</td>
+        <td>
+          <div class="cell-primary">${esc(l.actor_name)}</div>
+          <div class="cell-secondary">${esc(l.actor_role)}</div>
+        </td>
+        <td><span class="badge badge-neutral mono">${esc(l.action)}</span></td>
+        <td class="mono">${esc(l.resource_type)}:${esc(l.resource_id)}</td>
+        <td>${esc(l.details)}</td>
+      </tr>
+    `).join("");
+  }
+
+  document.getElementById("btn-add-user").addEventListener("click", () => {
+    editingUserId = null;
+    document.getElementById("form-user").reset();
+    document.getElementById("modal-user-title").textContent = "Provision User Account";
+    document.getElementById("u-username").disabled = false;
+    document.getElementById("u-password").required = true;
+    document.getElementById("u-pw-label").textContent = "Password * (min 8 chars)";
+    StyleLane.openModal("modal-user");
+  });
+
+  document.getElementById("form-user").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const payload = {
+      username: document.getElementById("u-username").value.trim().toLowerCase(),
+      full_name: document.getElementById("u-fullname").value.trim(),
+      email: document.getElementById("u-email").value.trim().toLowerCase(),
+      role: document.getElementById("u-role").value,
+      assigned_store_id: document.getElementById("u-store").value,
+      status: document.getElementById("u-status").value,
+    };
+    const pw = document.getElementById("u-password").value;
+    if (pw) payload.password = pw;
+
+    try {
+      const res = editingUserId
+        ? await StyleLane.api(`/api/admin/users/${encodeURIComponent(editingUserId)}`, { method: "PUT", body: payload })
+        : await StyleLane.api("/api/admin/users", { method: "POST", body: payload });
+      StyleLane.closeModal("modal-user");
+      StyleLane.toast(res.message, "success");
+      await loadUsers();
+      await loadAudit();
+      StyleLane.refreshAlertBadge();
+    } catch (err) { StyleLane.toast(err.message, "error"); }
+  });
+
+  document.getElementById("btn-refresh-audit").addEventListener("click", loadAudit);
+
+  loadStoresDropdown();
+  loadUsers();
+  loadAudit();
+})();
+</script>
+{% endif %}
+{% endblock %}

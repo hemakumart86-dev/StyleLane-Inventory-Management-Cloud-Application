@@ -1,0 +1,220 @@
+{% extends "base.html" %}
+{% block title %}Stores & Hub{% endblock %}
+{% block page_heading %}Store Network &amp; Central Hub{% endblock %}
+
+{% block content %}
+<div class="toolbar">
+  <div class="toolbar-group">
+    <span style="color:var(--ink-secondary);font-size:13.5px;">Monitor retail boutiques, flagship stores, and the central distribution warehouse.</span>
+  </div>
+  <div class="toolbar-group">
+    {% if 'store_manage' in user_permissions %}
+      <button id="btn-add-store" class="btn btn-primary">+ Add Location</button>
+    {% endif %}
+  </div>
+</div>
+
+<section id="stores-grid" class="grid-cards">
+  <div class="empty-state">Loading store network…</div>
+</section>
+
+<!-- Add / Edit Store Modal -->
+<div id="modal-store" class="modal-backdrop">
+  <div class="modal">
+    <div class="modal-header">
+      <h3 id="modal-store-title">Add Store Location</h3>
+      <button class="btn btn-ghost btn-icon" onclick="StyleLane.closeModal('modal-store')" aria-label="Close">✕</button>
+    </div>
+    <form id="form-store">
+      <div class="modal-body">
+        <div class="form-grid">
+          <div class="form-field">
+            <label class="form-label" for="st-id">Store ID *</label>
+            <input id="st-id" type="text" class="input mono" placeholder="e.g. SL-SEA" required />
+          </div>
+          <div class="form-field">
+            <label class="form-label" for="st-code">Internal Code</label>
+            <input id="st-code" type="text" class="input mono" placeholder="e.g. SEA-05" />
+          </div>
+          <div class="form-field full">
+            <label class="form-label" for="st-name">Location Name *</label>
+            <input id="st-name" type="text" class="input" placeholder="e.g. Pike Place Gallery" required />
+          </div>
+          <div class="form-field">
+            <label class="form-label" for="st-city">City *</label>
+            <input id="st-city" type="text" class="input" required />
+          </div>
+          <div class="form-field">
+            <label class="form-label" for="st-state">State *</label>
+            <input id="st-state" type="text" class="input" maxlength="2" placeholder="WA" required />
+          </div>
+          <div class="form-field">
+            <label class="form-label" for="st-type">Type *</label>
+            <select id="st-type" class="select">
+              <option value="retail">Retail Store</option>
+              <option value="flagship">Flagship Boutique</option>
+              <option value="warehouse">Warehouse / Hub</option>
+            </select>
+          </div>
+          <div class="form-field">
+            <label class="form-label" for="st-cap">Unit Capacity *</label>
+            <input id="st-cap" type="number" min="1" class="input" value="1600" required />
+          </div>
+          <div class="form-field">
+            <label class="form-label" for="st-mgr">Store Manager</label>
+            <input id="st-mgr" type="text" class="input" placeholder="Manager full name" />
+          </div>
+          <div class="form-field">
+            <label class="form-label" for="st-email">Contact Email</label>
+            <input id="st-email" type="email" class="input" placeholder="store@stylelane.example" />
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" onclick="StyleLane.closeModal('modal-store')">Cancel</button>
+        <button type="submit" class="btn btn-primary">Save Location</button>
+      </div>
+    </form>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(() => {
+  const esc = StyleLane.esc;
+  const canManage = StyleLane.hasPerm("store_manage");
+  let editingId = null;
+
+  async function loadStores() {
+    const data = await StyleLane.api("/api/stores");
+    const stores = data.stores || [];
+    const grid = document.getElementById("stores-grid");
+    if (!stores.length) {
+      grid.innerHTML = '<div class="empty-state"><strong>No stores configured.</strong></div>';
+      return;
+    }
+
+    grid.innerHTML = stores.map((s) => `
+      <article class="store-card">
+        <div class="store-card-head">
+          <div>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <h3 style="font-size:16.5px;">${esc(s.name)}</h3>
+              <span class="badge ${s.type === 'warehouse' ? 'badge-info' : s.type === 'flagship' ? 'badge-accent' : 'badge-neutral'}">${esc(s.type.toUpperCase())}</span>
+            </div>
+            <div class="cell-secondary" style="margin-top:4px;">
+              <span class="mono">${esc(s.store_id)}</span> · ${esc(s.city)}, ${esc(s.state)} · Mgr: ${esc(s.manager_name || "Unassigned")}
+            </div>
+          </div>
+        </div>
+
+        <div class="store-stats">
+          <div>
+            <div class="store-stat-val">${StyleLane.fmtNumber(s.total_units)}</div>
+            <div class="store-stat-lbl">Units</div>
+          </div>
+          <div>
+            <div class="store-stat-val">${s.sku_count}</div>
+            <div class="store-stat-lbl">SKUs</div>
+          </div>
+          <div>
+            <div class="store-stat-val">${StyleLane.fmtCurrency(s.inventory_value)}</div>
+            <div class="store-stat-lbl">Value</div>
+          </div>
+        </div>
+
+        <div>
+          <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:5px;">
+            <span style="color:var(--ink-secondary);">Capacity Utilization</span>
+            <strong>${s.utilization_pct}%</strong>
+          </div>
+          <div class="bar-track">
+            <div class="bar-fill ${s.utilization_pct > 85 ? 'warn' : 'ok'}" style="width:${s.utilization_pct}%"></div>
+          </div>
+        </div>
+
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding-top:6px;border-top:1px solid #F0ECE4;">
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            ${s.out_of_stock_count > 0 ? `<span class="badge badge-danger">${s.out_of_stock_count} OOS</span>` : ""}
+            ${s.low_stock_count > 0 ? `<span class="badge badge-warn">${s.low_stock_count} Low</span>` : ""}
+            ${s.out_of_stock_count === 0 && s.low_stock_count === 0 ? `<span class="badge badge-ok">Healthy</span>` : ""}
+          </div>
+          <div style="display:flex;gap:6px;">
+            <a href="/inventory?store_id=${encodeURIComponent(s.store_id)}" class="btn btn-secondary btn-sm">View Stock</a>
+            ${canManage ? `<button class="btn btn-ghost btn-sm btn-edit-st" data-store='${esc(JSON.stringify(s))}'>Edit</button>` : ""}
+            ${canManage ? `<button class="btn btn-danger btn-sm btn-del-st" data-id="${esc(s.store_id)}" data-name="${esc(s.name)}">Delete</button>` : ""}
+          </div>
+        </div>
+      </article>
+    `).join("");
+
+    grid.querySelectorAll(".btn-edit-st").forEach((b) => {
+      b.addEventListener("click", () => {
+        const s = JSON.parse(b.dataset.store);
+        editingId = s.store_id;
+        document.getElementById("modal-store-title").textContent = `Edit ${s.store_id}`;
+        document.getElementById("st-id").value = s.store_id;
+        document.getElementById("st-id").disabled = true;
+        document.getElementById("st-code").value = s.code || "";
+        document.getElementById("st-name").value = s.name;
+        document.getElementById("st-city").value = s.city;
+        document.getElementById("st-state").value = s.state;
+        document.getElementById("st-type").value = s.type;
+        document.getElementById("st-cap").value = s.capacity_units;
+        document.getElementById("st-mgr").value = s.manager_name || "";
+        document.getElementById("st-email").value = s.contact_email || "";
+        StyleLane.openModal("modal-store");
+      });
+    });
+
+    grid.querySelectorAll(".btn-del-st").forEach((b) => {
+      b.addEventListener("click", async () => {
+        if (!confirm(`Delete store "${b.dataset.name}" (${b.dataset.id})?`)) return;
+        try {
+          const res = await StyleLane.api(`/api/stores/${encodeURIComponent(b.dataset.id)}`, { method: "DELETE" });
+          StyleLane.toast(res.message, "success");
+          await loadStores();
+        } catch (e) { StyleLane.toast(e.message, "error"); }
+      });
+    });
+  }
+
+  const addBtn = document.getElementById("btn-add-store");
+  if (addBtn) {
+    addBtn.addEventListener("click", () => {
+      editingId = null;
+      document.getElementById("form-store").reset();
+      document.getElementById("modal-store-title").textContent = "Add Store Location";
+      document.getElementById("st-id").disabled = false;
+      StyleLane.openModal("modal-store");
+    });
+  }
+
+  document.getElementById("form-store").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const payload = {
+      store_id: document.getElementById("st-id").value.trim().toUpperCase(),
+      code: document.getElementById("st-code").value.trim().toUpperCase(),
+      name: document.getElementById("st-name").value.trim(),
+      city: document.getElementById("st-city").value.trim(),
+      state: document.getElementById("st-state").value.trim().toUpperCase(),
+      type: document.getElementById("st-type").value,
+      capacity_units: Number(document.getElementById("st-cap").value),
+      manager_name: document.getElementById("st-mgr").value.trim(),
+      contact_email: document.getElementById("st-email").value.trim(),
+    };
+    try {
+      const res = editingId
+        ? await StyleLane.api(`/api/stores/${encodeURIComponent(editingId)}`, { method: "PUT", body: payload })
+        : await StyleLane.api("/api/stores", { method: "POST", body: payload });
+      StyleLane.closeModal("modal-store");
+      StyleLane.toast(res.message, "success");
+      await loadStores();
+    } catch (err) { StyleLane.toast(err.message, "error"); }
+  });
+
+  loadStores();
+})();
+</script>
+{% endblock %}

@@ -1,0 +1,36 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "StyleLaneDynamoDBLeastPrivilege",
+      "Effect": "Allow",
+      "Action": [
+        "dynamodb:DescribeTable",
+        "dynamodb:GetItem",
+        "dynamodb:PutItem",
+        "dynamodb:UpdateItem",
+        "dynamodb:DeleteItem",
+        "dynamodb:Query",
+        "dynamodb:Scan",
+        "dynamodb:BatchWriteItem"
+      ],
+      "Resource": [
+        "arn:aws:dynamodb:<REGION>:<ACCOUNT_ID>:table/stylelane_users",
+        "arn:aws:dynamodb:<REGION>:<ACCOUNT_ID>:table/stylelane_stores",
+        "arn:aws:dynamodb:<REGION>:<ACCOUNT_ID>:table/stylelane_inventory",
+        "arn:aws:dynamodb:<REGION>:<ACCOUNT_ID>:table/stylelane_shipments",
+        "arn:aws:dynamodb:<REGION>:<ACCOUNT_ID>:table/stylelane_alerts",
+        "arn:aws:dynamodb:<REGION>:<ACCOUNT_ID>:table/stylelane_audit_logs"
+      ]
+    },
+    {
+      "Sid": "StyleLaneSNSPublishAlerts",
+      "Effect": "Allow",
+      "Action": [
+        "sns:Publish",
+        "sns:GetTopicAttributes"
+      ],
+      "Resource": "arn:aws:sns:<REGION>:<ACCOUNT_ID>:stylelane-stock-alerts"
+    }
+  ]
+}

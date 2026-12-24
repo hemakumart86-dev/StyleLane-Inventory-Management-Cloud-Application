@@ -1,0 +1,319 @@
+{% extends "base.html" %}
+{% block title %}Shipments{% endblock %}
+{% block page_heading %}Shipment &amp; Transfer Tracking{% endblock %}
+
+{% block content %}
+<div class="toolbar">
+  <div class="toolbar-group">
+    <select id="shp-status-filter" class="select">
+      <option value="">All Statuses</option>
+      <option value="pending">Pending</option>
+      <option value="packed">Packed</option>
+      <option value="in_transit">In Transit</option>
+      <option value="delivered">Delivered</option>
+      <option value="cancelled">Cancelled</option>
+    </select>
+    <select id="shp-store-filter" class="select">
+      <option value="">All Locations</option>
+    </select>
+  </div>
+  <div class="toolbar-group">
+    {% if 'shipment_create' in user_permissions %}
+      <button id="btn-new-shipment" class="btn btn-primary">+ Create Shipment</button>
+    {% endif %}
+  </div>
+</div>
+
+<!-- Pipeline summary -->
+<section class="pipeline-grid" style="margin-bottom:20px;">
+  <div class="pipeline-box"><div id="p-pending" class="pipeline-count">0</div><div class="pipeline-label">Pending</div></div>
+  <div class="pipeline-box"><div id="p-packed" class="pipeline-count" style="color:var(--info);">0</div><div class="pipeline-label">Packed</div></div>
+  <div class="pipeline-box"><div id="p-transit" class="pipeline-count" style="color:var(--accent);">0</div><div class="pipeline-label">In Transit</div></div>
+  <div class="pipeline-box"><div id="p-delivered" class="pipeline-count" style="color:var(--ok);">0</div><div class="pipeline-label">Delivered</div></div>
+</section>
+
+<div class="card">
+  <div class="card-header">
+    <div>
+      <div class="card-title">Restock &amp; Inter-Store Transfers</div>
+      <div class="card-subtitle">Dispatching deducts origin stock; delivering auto-replenishes destination stock &amp; fires Amazon SNS updates</div>
+    </div>
+  </div>
+  <div class="table-wrap">
+    <table class="data-table">
+      <thead>
+        <tr>
+          <th>Shipment / Tracking</th>
+          <th>Route</th>
+          <th>Items</th>
+          <th>Priority / ETA</th>
+          <th>Status</th>
+          <th style="text-align:right;">Workflow Actions</th>
+        </tr>
+      </thead>
+      <tbody id="shp-tbody">
+        <tr><td colspan="6"><div class="empty-state">Loading shipments…</div></td></tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<!-- New Shipment Modal -->
+<div id="modal-shipment" class="modal-backdrop">
+  <div class="modal modal-lg">
+    <div class="modal-header">
+      <h3>Create Restock / Transfer Shipment</h3>
+      <button class="btn btn-ghost btn-icon" onclick="StyleLane.closeModal('modal-shipment')" aria-label="Close">✕</button>
+    </div>
+    <form id="form-shipment">
+      <div class="modal-body">
+        <div class="form-grid">
+          <div class="form-field">
+            <label class="form-label" for="shp-origin">Origin Store / Hub *</label>
+            <select id="shp-origin" class="select" required></select>
+          </div>
+          <div class="form-field">
+            <label class="form-label" for="shp-dest">Destination Store *</label>
+            <select id="shp-dest" class="select" required></select>
+          </div>
+          <div class="form-field">
+            <label class="form-label" for="shp-carrier">Carrier</label>
+            <input id="shp-carrier" type="text" class="input" value="UPS Priority" />
+          </div>
+          <div class="form-field">
+            <label class="form-label" for="shp-priority">Priority</label>
+            <select id="shp-priority" class="select">
+              <option value="standard">Standard</option>
+              <option value="express">Express</option>
+              <option value="urgent">Urgent</option>
+            </select>
+          </div>
+          <div class="form-field">
+            <label class="form-label" for="shp-eta">Expected Delivery Date</label>
+            <input id="shp-eta" type="date" class="input" required />
+          </div>
+          <div class="form-field">
+            <label class="form-label" for="shp-notes">Notes</label>
+            <input id="shp-notes" type="text" class="input" placeholder="Optional dispatch note" />
+          </div>
+        </div>
+
+        <div style="margin-top:18px;padding-top:14px;border-top:1px solid var(--border-light);">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+            <span class="form-label">Line Items (SKUs &amp; Quantities) *</span>
+            <button type="button" id="btn-add-line" class="btn btn-secondary btn-sm">+ Add Item</button>
+          </div>
+          <div id="shp-lines"></div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" onclick="StyleLane.closeModal('modal-shipment')">Cancel</button>
+        <button type="submit" class="btn btn-primary">Create Shipment</button>
+      </div>
+    </form>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(() => {
+  const esc = StyleLane.esc;
+  const canDispatch = StyleLane.hasPerm("shipment_dispatch");
+  const canReceive = StyleLane.hasPerm("shipment_receive");
+  const canAdmin = StyleLane.hasPerm("admin_manage");
+  let stores = [];
+  let catalogSkus = [];
+
+  async function loadOptions() {
+    const [stData, invData] = await Promise.all([
+      StyleLane.api("/api/stores"),
+      StyleLane.api("/api/inventory"),
+    ]);
+    stores = stData.stores || [];
+    const seen = new Map();
+    (invData.items || []).forEach((it) => {
+      if (!seen.has(it.sku)) seen.set(it.sku, it.product_name);
+    });
+    catalogSkus = Array.from(seen.entries()).map(([sku, name]) => ({ sku, name }));
+
+    const filterSel = document.getElementById("shp-store-filter");
+    const opts = stores.map((s) => `<option value="${esc(s.store_id)}">${esc(s.name)} (${esc(s.store_id)})</option>`).join("");
+    filterSel.innerHTML = '<option value="">All Locations</option>' + opts;
+    document.getElementById("shp-origin").innerHTML = opts;
+    document.getElementById("shp-dest").innerHTML = opts;
+    if (stores.length > 1) document.getElementById("shp-dest").value = stores[1].store_id;
+
+    const eta = new Date();
+    eta.setDate(eta.getDate() + 3);
+    document.getElementById("shp-eta").value = eta.toISOString().slice(0, 10);
+  }
+
+  function addLineItem(skuVal = "", qtyVal = 10) {
+    const wrap = document.getElementById("shp-lines");
+    const row = document.createElement("div");
+    row.className = "line-item-row";
+    row.innerHTML = `
+      <select class="select line-sku" required>
+        ${catalogSkus.map((c) => `<option value="${esc(c.sku)}" ${c.sku === skuVal ? "selected" : ""}>${esc(c.sku)} — ${esc(c.name)}</option>`).join("")}
+      </select>
+      <input type="number" min="1" class="input line-qty" value="${esc(qtyVal)}" required />
+      <button type="button" class="btn btn-ghost btn-icon btn-rm-line" title="Remove">✕</button>
+    `;
+    row.querySelector(".btn-rm-line").addEventListener("click", () => {
+      if (wrap.children.length > 1) row.remove();
+    });
+    wrap.appendChild(row);
+  }
+
+  async function updateStatus(id, status) {
+    const label = status.replace("_", " ");
+    if (!confirm(`Update shipment ${id} to "${label.toUpperCase()}"?`)) return;
+    try {
+      const res = await StyleLane.api(`/api/shipments/${encodeURIComponent(id)}/status`, {
+        method: "POST",
+        body: { status },
+      });
+      const extra = res.stock_updates?.length ? ` Stock updated: ${res.stock_updates.join(", ")}.` : "";
+      StyleLane.toast(res.message + extra, "success", 5200);
+      await loadShipments();
+      StyleLane.refreshAlertBadge();
+    } catch (e) {
+      StyleLane.toast(e.message, "error");
+    }
+  }
+
+  async function loadShipments() {
+    const params = new URLSearchParams();
+    const status = document.getElementById("shp-status-filter").value;
+    const sid = document.getElementById("shp-store-filter").value;
+    if (status) params.set("status", status);
+    if (sid) params.set("store_id", sid);
+
+    const [filteredData, allData] = await Promise.all([
+      StyleLane.api(`/api/shipments?${params.toString()}`),
+      StyleLane.api("/api/shipments"),
+    ]);
+
+    const counts = { pending: 0, packed: 0, in_transit: 0, delivered: 0 };
+    (allData.shipments || []).forEach((s) => { if (counts[s.status] !== undefined) counts[s.status]++; });
+    document.getElementById("p-pending").textContent = counts.pending;
+    document.getElementById("p-packed").textContent = counts.packed;
+    document.getElementById("p-transit").textContent = counts.in_transit;
+    document.getElementById("p-delivered").textContent = counts.delivered;
+
+    const shipments = filteredData.shipments || [];
+    const tbody = document.getElementById("shp-tbody");
+    if (!shipments.length) {
+      tbody.innerHTML = '<tr><td colspan="6"><div class="empty-state"><strong>No shipments match your filter.</strong></div></td></tr>';
+      return;
+    }
+
+    tbody.innerHTML = shipments.map((s) => {
+      const itemsHtml = (s.items || []).map((i) => `<div><span class="mono">${esc(i.sku)}</span> × <strong>${i.quantity}</strong></div>`).join("");
+      const actions = [];
+      if (s.status === "pending" && canDispatch) {
+        actions.push(`<button class="btn btn-secondary btn-sm" data-act="packed" data-id="${esc(s.shipment_id)}">Pack</button>`);
+        actions.push(`<button class="btn btn-primary btn-sm" data-act="in_transit" data-id="${esc(s.shipment_id)}">Dispatch</button>`);
+      }
+      if (s.status === "packed" && canDispatch) {
+        actions.push(`<button class="btn btn-primary btn-sm" data-act="in_transit" data-id="${esc(s.shipment_id)}">Dispatch</button>`);
+      }
+      if (s.status === "in_transit" && canReceive) {
+        actions.push(`<button class="btn btn-success btn-sm" data-act="delivered" data-id="${esc(s.shipment_id)}">Mark Delivered</button>`);
+      }
+      if (["pending", "packed", "in_transit"].includes(s.status) && (canDispatch || canReceive)) {
+        actions.push(`<button class="btn btn-ghost btn-sm" data-act="cancelled" data-id="${esc(s.shipment_id)}">Cancel</button>`);
+      }
+      if (canAdmin && s.status !== "in_transit") {
+        actions.push(`<button class="btn btn-danger btn-sm" data-del="${esc(s.shipment_id)}">Delete</button>`);
+      }
+      return `
+        <tr>
+          <td>
+            <div class="cell-primary mono">${esc(s.shipment_id)}</div>
+            <div class="cell-secondary">${esc(s.carrier)} · ${esc(s.tracking_number)}</div>
+          </td>
+          <td>
+            <div class="cell-primary">${esc(s.origin_store_id)} → ${esc(s.destination_store_id)}</div>
+            <div class="cell-secondary">${esc(s.origin_name)} to ${esc(s.destination_name)}</div>
+          </td>
+          <td>${itemsHtml}<div class="cell-secondary">${s.total_units} total units</div></td>
+          <td>
+            ${StyleLane.priorityBadge(s.priority)}
+            <div class="cell-secondary">ETA: ${esc(s.expected_date || "—")}</div>
+          </td>
+          <td>${StyleLane.shipmentBadge(s.status)}</td>
+          <td style="text-align:right;white-space:nowrap;">${actions.join(" ") || '<span style="color:var(--ink-muted);font-size:12px;">Complete</span>'}</td>
+        </tr>`;
+    }).join("");
+
+    tbody.querySelectorAll("[data-act]").forEach((btn) => {
+      btn.addEventListener("click", () => updateStatus(btn.dataset.id, btn.dataset.act));
+    });
+    tbody.querySelectorAll("[data-del]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        if (!confirm(`Delete shipment ${btn.dataset.del}?`)) return;
+        try {
+          const res = await StyleLane.api(`/api/shipments/${encodeURIComponent(btn.dataset.del)}`, { method: "DELETE" });
+          StyleLane.toast(res.message, "success");
+          await loadShipments();
+        } catch (e) { StyleLane.toast(e.message, "error"); }
+      });
+    });
+  }
+
+  const newBtn = document.getElementById("btn-new-shipment");
+  if (newBtn) {
+    newBtn.addEventListener("click", () => {
+      document.getElementById("shp-lines").innerHTML = "";
+      const params = new URLSearchParams(window.location.search);
+      if (params.get("dest")) document.getElementById("shp-dest").value = params.get("dest");
+      addLineItem(params.get("sku") || "", 15);
+      StyleLane.openModal("modal-shipment");
+    });
+  }
+
+  document.getElementById("btn-add-line").addEventListener("click", () => addLineItem());
+
+  document.getElementById("form-shipment").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const items = Array.from(document.querySelectorAll("#shp-lines .line-item-row")).map((row) => ({
+      sku: row.querySelector(".line-sku").value,
+      quantity: Number(row.querySelector(".line-qty").value),
+    }));
+    try {
+      const res = await StyleLane.api("/api/shipments", {
+        method: "POST",
+        body: {
+          origin_store_id: document.getElementById("shp-origin").value,
+          destination_store_id: document.getElementById("shp-dest").value,
+          carrier: document.getElementById("shp-carrier").value.trim(),
+          priority: document.getElementById("shp-priority").value,
+          expected_date: document.getElementById("shp-eta").value,
+          notes: document.getElementById("shp-notes").value.trim(),
+          items,
+        },
+      });
+      StyleLane.closeModal("modal-shipment");
+      StyleLane.toast(res.message, "success");
+      await loadShipments();
+    } catch (err) {
+      StyleLane.toast(err.message, "error");
+    }
+  });
+
+  document.getElementById("shp-status-filter").addEventListener("change", loadShipments);
+  document.getElementById("shp-store-filter").addEventListener("change", loadShipments);
+
+  (async () => {
+    await loadOptions();
+    await loadShipments();
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("dest") && params.get("sku") && newBtn) {
+      newBtn.click();
+    }
+  })();
+})();
+</script>
+{% endblock %}

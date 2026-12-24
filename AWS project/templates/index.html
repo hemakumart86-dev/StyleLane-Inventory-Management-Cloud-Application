@@ -1,0 +1,258 @@
+{% extends "base.html" %}
+{% block title %}Overview{% endblock %}
+{% block page_heading %}Executive Inventory Overview{% endblock %}
+
+{% block content %}
+{% if not current_user %}
+<div class="preview-banner">
+  <div>
+    <h2>Welcome to StyleLane Inventory Cloud</h2>
+    <p>Real-time multi-store apparel inventory powered by Flask, Amazon DynamoDB, Amazon SNS automated restock alerts, and centralized IAM-aligned role administration. Sign in to manage stock, dispatch shipments, and configure access roles.</p>
+  </div>
+  <div style="display:flex;gap:10px;flex-shrink:0;">
+    <a href="{{ url_for('login_page') }}" class="btn btn-primary" style="padding:10px 20px;">Sign In to Workspace</a>
+  </div>
+</div>
+{% endif %}
+
+<!-- KPI Strip -->
+<section class="kpi-grid">
+  <div class="kpi-card">
+    <div class="kpi-top">
+      <span class="kpi-label">Total Stock Units</span>
+      <span class="kpi-icon accent">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/></svg>
+      </span>
+    </div>
+    <div class="kpi-value" id="kpi-units">{{ "{:,}".format(summary.kpis.total_units) }}</div>
+    <div class="kpi-foot">{{ summary.kpis.unique_skus }} unique SKUs across {{ summary.kpis.total_stores }} locations</div>
+  </div>
+
+  <div class="kpi-card">
+    <div class="kpi-top">
+      <span class="kpi-label">Retail Inventory Value</span>
+      <span class="kpi-icon ok">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>
+      </span>
+    </div>
+    <div class="kpi-value" id="kpi-value">${{ "{:,.0f}".format(summary.kpis.inventory_value) }}</div>
+    <div class="kpi-foot">{{ summary.kpis.in_stock_count }} healthy store-SKU positions</div>
+  </div>
+
+  <div class="kpi-card">
+    <div class="kpi-top">
+      <span class="kpi-label">Low / Out of Stock</span>
+      <span class="kpi-icon danger">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+      </span>
+    </div>
+    <div class="kpi-value" id="kpi-alerts">{{ summary.kpis.low_stock_count + summary.kpis.out_of_stock_count }}</div>
+    <div class="kpi-foot"><strong>{{ summary.kpis.out_of_stock_count }}</strong> out of stock · <strong>{{ summary.kpis.low_stock_count }}</strong> low · {{ summary.kpis.open_alerts }} open SNS alerts</div>
+  </div>
+
+  <div class="kpi-card">
+    <div class="kpi-top">
+      <span class="kpi-label">Active Shipments</span>
+      <span class="kpi-icon info">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="1" y="3" width="15" height="13"/><polygon points="16 8 20 8 23 11 23 16 16 16 16 8"/><circle cx="5.5" cy="18.5" r="2.5"/><circle cx="18.5" cy="18.5" r="2.5"/></svg>
+      </span>
+    </div>
+    <div class="kpi-value" id="kpi-shipments">{{ summary.kpis.active_shipments }}</div>
+    <div class="kpi-foot">{{ summary.shipment_pipeline.in_transit }} in transit · {{ summary.shipment_pipeline.packed }} packed · {{ summary.shipment_pipeline.pending }} pending</div>
+  </div>
+</section>
+
+<!-- Store Health & Category Breakdown -->
+<section class="grid-3-2">
+  <div class="card">
+    <div class="card-header">
+      <div>
+        <div class="card-title">Multi-Store Stock Health</div>
+        <div class="card-subtitle">Live shelf visibility and capacity utilization across the StyleLane network</div>
+      </div>
+      {% if current_user %}
+        <a href="{{ url_for('stores_page') }}" class="btn btn-secondary btn-sm">Manage Stores</a>
+      {% endif %}
+    </div>
+    <div class="table-wrap">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>Location</th>
+            <th>Units</th>
+            <th>Value</th>
+            <th>Utilization</th>
+            <th>Alerts</th>
+          </tr>
+        </thead>
+        <tbody id="dash-stores-body">
+          {% for st in summary.store_health %}
+          <tr>
+            <td>
+              <div class="cell-primary">{{ st.name }}</div>
+              <div class="cell-secondary">{{ st.store_id }} · {{ st.city }}, {{ st.state }} · {{ st.type|title }}</div>
+            </td>
+            <td class="cell-primary">{{ "{:,}".format(st.total_units) }}</td>
+            <td>${{ "{:,.0f}".format(st.inventory_value) }}</td>
+            <td style="min-width:130px;">
+              <div style="display:flex;justify-content:space-between;font-size:11.5px;margin-bottom:4px;">
+                <span>{{ st.utilization_pct }}%</span>
+                <span style="color:var(--ink-muted);">/ {{ "{:,}".format(st.capacity_units) }}</span>
+              </div>
+              <div class="bar-track">
+                <div class="bar-fill {% if st.utilization_pct > 85 %}warn{% else %}ok{% endif %}" style="width:{{ st.utilization_pct }}%;"></div>
+              </div>
+            </td>
+            <td>
+              {% if st.out_of_stock_count > 0 %}
+                <span class="badge badge-danger">{{ st.out_of_stock_count }} OOS</span>
+              {% endif %}
+              {% if st.low_stock_count > 0 %}
+                <span class="badge badge-warn">{{ st.low_stock_count }} Low</span>
+              {% endif %}
+              {% if st.out_of_stock_count == 0 and st.low_stock_count == 0 %}
+                <span class="badge badge-ok">Healthy</span>
+              {% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-header">
+      <div>
+        <div class="card-title">Inventory by Apparel Category</div>
+        <div class="card-subtitle">Share of total on-hand units</div>
+      </div>
+    </div>
+    <div class="card-body">
+      {% set max_units = (summary.category_breakdown[0].units if summary.category_breakdown else 1) %}
+      {% for cat in summary.category_breakdown %}
+        <div class="category-row">
+          <div class="category-meta">
+            <span class="cell-primary">{{ cat.category }}</span>
+            <span style="color:var(--ink-secondary);">{{ "{:,}".format(cat.units) }} units · ${{ "{:,.0f}".format(cat.value) }}</span>
+          </div>
+          <div class="bar-track">
+            <div class="bar-fill" style="width: {{ (cat.units / max_units * 100)|round(1) }}%;"></div>
+          </div>
+        </div>
+      {% endfor %}
+
+      <div style="margin-top:22px;padding-top:16px;border-top:1px solid var(--border-light);">
+        <div style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:0.05em;color:var(--ink-muted);margin-bottom:10px;">Shipment Pipeline</div>
+        <div class="pipeline-grid">
+          <div class="pipeline-box">
+            <div class="pipeline-count">{{ summary.shipment_pipeline.pending }}</div>
+            <div class="pipeline-label">Pending</div>
+          </div>
+          <div class="pipeline-box">
+            <div class="pipeline-count" style="color:var(--info);">{{ summary.shipment_pipeline.packed }}</div>
+            <div class="pipeline-label">Packed</div>
+          </div>
+          <div class="pipeline-box">
+            <div class="pipeline-count" style="color:var(--accent);">{{ summary.shipment_pipeline.in_transit }}</div>
+            <div class="pipeline-label">In Transit</div>
+          </div>
+          <div class="pipeline-box">
+            <div class="pipeline-count" style="color:var(--ok);">{{ summary.shipment_pipeline.delivered }}</div>
+            <div class="pipeline-label">Delivered</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- Restock Priority Queue & Recent SNS Feed -->
+<section class="grid-2">
+  <div class="card">
+    <div class="card-header">
+      <div>
+        <div class="card-title">Priority Restock Queue</div>
+        <div class="card-subtitle">SKUs at or below reorder threshold requiring replenishment</div>
+      </div>
+      {% if current_user %}
+        <a href="{{ url_for('inventory_page') }}?status=low_stock" class="btn btn-secondary btn-sm">Open Inventory</a>
+      {% endif %}
+    </div>
+    <div class="table-wrap">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>Product</th>
+            <th>Store</th>
+            <th>Qty / Min</th>
+            <th>Status</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for item in summary.attention_items %}
+          <tr>
+            <td>
+              <div class="cell-primary">{{ item.product_name }}</div>
+              <div class="cell-secondary mono">{{ item.sku }} · {{ item.category }}</div>
+            </td>
+            <td>{{ item.store_id }}</td>
+            <td><strong>{{ item.quantity }}</strong> <span style="color:var(--ink-muted);">/ {{ item.reorder_threshold }}</span></td>
+            <td>
+              {% if item.status == 'out_of_stock' %}
+                <span class="badge badge-danger">Out of Stock</span>
+              {% else %}
+                <span class="badge badge-warn">Low Stock</span>
+              {% endif %}
+            </td>
+          </tr>
+          {% else %}
+          <tr><td colspan="4"><div class="empty-state"><strong>All shelves are stocked!</strong>No items currently below reorder threshold.</div></td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-header">
+      <div>
+        <div class="card-title">Recent Amazon SNS Alert Feed</div>
+        <div class="card-subtitle">Automated restock, shipment &amp; RBAC notifications</div>
+      </div>
+      {% if current_user %}
+        <a href="{{ url_for('alerts_page') }}" class="btn btn-secondary btn-sm">View All Alerts</a>
+      {% endif %}
+    </div>
+    <div class="card-body">
+      <div class="feed-list">
+        {% for al in summary.recent_alerts %}
+        <div class="feed-item">
+          <span class="feed-dot {{ al.severity }}"></span>
+          <div class="feed-body">
+            <div class="feed-msg">{{ al.message }}</div>
+            <div class="feed-meta">
+              <span class="badge {% if al.sns_status == 'published' %}badge-ok{% elif al.sns_status == 'failed' %}badge-danger{% else %}badge-neutral{% endif %}">
+                SNS {{ al.sns_status|upper }}
+              </span>
+              <span class="mono">{{ al.store_id }}</span>
+              <span class="iso-time" data-iso="{{ al.created_at }}">{{ al.created_at }}</span>
+            </div>
+          </div>
+        </div>
+        {% else %}
+        <div class="empty-state"><strong>No alerts logged yet.</strong></div>
+        {% endfor %}
+      </div>
+    </div>
+  </div>
+</section>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  document.querySelectorAll(".iso-time").forEach((el) => {
+    el.textContent = StyleLane.fmtDateTime(el.dataset.iso);
+  });
+</script>
+{% endblock %}
